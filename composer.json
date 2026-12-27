@@ -1,0 +1,44 @@
+{
+    "name": "acencyril/rewind-bundle",
+    "description": "An undo button for AI agents in Symfony: records what each tool call changed in the database, and puts it back on demand, without overwriting anyone's later work.",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "keywords": ["symfony", "symfony-ai", "mcp", "ai-agent", "undo", "rollback", "doctrine", "human-in-the-loop"],
+    "authors": [{"name": "Cyril Delage"}],
+    "require": {
+        "php": ">=8.2",
+        "doctrine/dbal": "^4.0",
+        "doctrine/doctrine-bundle": "^2.13 || ^3.0",
+        "doctrine/orm": "^3.2",
+        "symfony/config": "^7.3 || ^8.0",
+        "symfony/console": "^7.3 || ^8.0",
+        "symfony/dependency-injection": "^7.3 || ^8.0",
+        "symfony/event-dispatcher": "^7.3 || ^8.0",
+        "symfony/http-kernel": "^7.3 || ^8.0"
+    },
+    "require-dev": {
+        "mcp/sdk": "^0.9",
+        "nyholm/psr7": "^1.8",
+        "phpunit/phpunit": "^11.5",
+        "symfony/ai-agent": "^1.0@beta",
+        "symfony/ai-bundle": "^1.0@beta",
+        "symfony/ai-platform": "^1.0@beta",
+        "symfony/browser-kit": "^7.4",
+        "symfony/css-selector": "^7.4",
+        "symfony/framework-bundle": "^7.4",
+        "symfony/mcp-bundle": "^1.0@beta",
+        "symfony/security-bundle": "^7.4",
+        "symfony/translation": "^7.4",
+        "symfony/twig-bundle": "^7.4"
+    },
+    "suggest": {
+        "symfony/ai-bundle": "Record what the tools of Symfony AI agents change",
+        "symfony/mcp-bundle": "Record what the tools of your MCP servers change",
+        "symfony/twig-bundle": "The undo page (with symfony/security-bundle)"
+    },
+    "autoload": {"psr-4": {"Acencyril\\RewindBundle\\": "src/"}},
+    "autoload-dev": {"psr-4": {"Acencyril\\RewindBundle\\Tests\\": "tests/"}},
+    "minimum-stability": "beta",
+    "prefer-stable": true,
+    "config": {"sort-packages": true, "platform": {"php": "8.2.30"}}
+}

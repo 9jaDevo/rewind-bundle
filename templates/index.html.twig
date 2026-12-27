@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Undo what the agents did</title>
+<style>
+:root{--ink:#17202a;--muted:#5d6876;--line:#dfe4ea;--bg:#f4f6f8;--card:#fff;--act:#0b5cad;--old:#a3341f;--new:#1b6e45;--oldbg:#fbeeeb;--newbg:#e9f5ee}
+@media(prefers-color-scheme:dark){:root{--ink:#e8edf2;--muted:#9aa6b4;--line:#2d3742;--bg:#12171d;--card:#1a2129;--act:#5fa8ee;--old:#f0998a;--new:#7ccfa3;--oldbg:#33211e;--newbg:#1b2f26}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:36px 20px 80px}h1{font-size:28px;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}.lead{margin:0 0 28px;color:var(--muted)}
+.msg{border-radius:8px;padding:12px 16px;margin:0 0 16px}.msg.done{background:var(--newbg);color:var(--new)}.msg.refused{background:var(--oldbg);color:var(--old)}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px;scroll-margin-top:16px}article:target{border-color:var(--act)}article.undone{opacity:.62}
+.top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;padding:16px 18px}.top h2{font-size:17px;margin:0;overflow-wrap:anywhere}.top p{margin:2px 0 0;color:var(--muted);font-size:14px}.top a{color:inherit}
+code{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;color:#fff;background:#0b5cad;border:0;border-radius:7px;padding:8px 16px;cursor:pointer;white-space:nowrap}button:hover{background:#094a8c}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+.state{color:var(--muted);font-size:14px;white-space:nowrap;padding-top:4px}
+details{border-top:1px solid var(--line)}summary{padding:10px 18px;cursor:pointer;color:var(--muted);font-size:14px}
+.row{padding:0 18px 14px}.row h3{font-size:14px;margin:6px 0;font-weight:600}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th{text-align:left;color:var(--muted);font-weight:500;padding:4px 10px 4px 0}td{padding:5px 10px 5px 0;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}td.b{color:var(--old)}td.a{color:var(--new)}
+.note{margin:0;padding:0 18px 14px;color:var(--muted);font-size:14px}.empty{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:32px;text-align:center;color:var(--muted)}
+@media(max-width:560px){.top{flex-direction:column}button{width:100%}form{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<h1>Undo what the agents did</h1>
+<p class="lead">{% if run %}One run, newest call first. <a href="{{ path('rewind_index') }}">See everything</a>{% else %}Each tool call that changed something, newest first. If someone has worked on the same data since, the undo is refused and nothing moves.{% endif %}</p>
+{% for m in app.flashes('rewind_done') %}<p class="msg done" role="status">{{ m }}</p>{% endfor %}
+{% for m in app.flashes('rewind_refused') %}<p class="msg refused" role="alert">{{ m }}</p>{% endfor %}
+{% if run and actions %}<form method="post" action="{{ path('rewind_undo_run') }}" style="margin:0 0 20px"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><input type="hidden" name="run" value="{{ run }}"><button>Undo the whole run</button></form>{% endif %}
+{% for a in actions %}
+{% set action = a.action %}
+<article id="a-{{ action.id }}"{% if action.undone %} class="undone"{% endif %}>
+<div class="top">
+<div>
+<h2>{{ action.tool }}</h2>
+<p>{{ action.at|date('Y-m-d H:i') }}{% if action.actor %}, for {{ action.actor }}{% endif %}{% if action.outcome == 'error' %}, failed half way{% endif %}{% if not run %}. <a href="{{ path('rewind_index', {run: action.run}) }}">Its run</a>{% endif %}</p>
+{% if a.arguments %}<p><code>{{ a.arguments|json_encode(constant('JSON_UNESCAPED_UNICODE') b-or constant('JSON_UNESCAPED_SLASHES')) }}</code></p>{% endif %}
+</div>
+{% if action.undone %}<span class="state">Undone {{ action.undoneAt|date('Y-m-d H:i') }}{% if action.undoneBy %} by {{ action.undoneBy }}{% endif %}</span>
+{% elseif action.undoable %}<form method="post" action="{{ path('rewind_undo', {id: action.id}) }}"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><button aria-label="Undo {{ action.tool }}, {{ action.at|date('Y-m-d H:i') }}">Undo</button></form>
+{% else %}<span class="state">Cannot be undone</span>{% endif %}
+</div>
+{% for note in action.notes %}<p class="note">{{ note }}</p>{% endfor %}
+{% if a.changes %}<details><summary>{{ action.rows }} row{{ action.rows > 1 ? 's' }} changed</summary>
+{% for c in a.changes %}<div class="row"><h3>{{ {insert: 'Added', update: 'Changed', delete: 'Deleted', link: 'Linked', unlink: 'Unlinked'}[c.change.operation] }}: <code>{{ c.change.describe }}</code></h3>
+<div class="scroll"><table><tr><th scope="col">Column</th>{% if c.change.before is not null %}<th scope="col">Before</th>{% endif %}{% if c.change.after is not null %}<th scope="col">After</th>{% endif %}</tr>
+{% for r in c.rows %}<tr><td><code>{{ r[0] }}</code></td>{% if c.change.before is not null %}<td class="b">{{ r[1] }}</td>{% endif %}{% if c.change.after is not null %}<td class="a">{{ r[2] }}</td>{% endif %}</tr>{% endfor %}</table></div></div>{% endfor %}
+{% if a.more %}<p class="note">And {{ a.more }} more: php bin/console rewind:list {{ action.id }}</p>{% endif %}
+</details>{% endif %}
+</article>
+{% else %}
+<p class="empty">Nothing yet. The next tool call that changes the database will show here.</p>
+{% endfor %}
+</main>
+</body>
+</html>
