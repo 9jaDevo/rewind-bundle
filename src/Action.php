@@ -9,7 +9,7 @@ final class Action
 {
     /**
      * @param array<string, mixed> $arguments
-     * @param list<string>         $untracked tables written to without going through Doctrine's entities: not recorded, not undone
+     * @param list<string>         $untracked tables written to by a query Rewind does not follow: not recorded, not undone
      * @param list<Change>         $changes   loaded only by ActionStore::get()
      */
     public function __construct(
@@ -49,7 +49,7 @@ final class Action
     {
         $notes = null === $this->cannotUndo ? [] : [$this->cannotUndo];
         if ([] !== $this->untracked) {
-            $notes[] = \sprintf('It also wrote to %s without going through Doctrine entities: that part was not recorded and stays as it is.', implode(', ', $this->untracked));
+            $notes[] = \sprintf('It also wrote to %s with SQL that Rewind does not follow: that part was not recorded and stays as it is.', implode(', ', $this->untracked));
         }
 
         return $notes;

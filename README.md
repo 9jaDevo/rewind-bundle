@@ -98,6 +98,7 @@ public function sendReminder(int $customerId): string
 
 - The rows are read, and locked, inside Doctrine's transaction before it writes, then read again just before `COMMIT`. The difference is saved **in that same transaction**: a change is never saved without its undo.
 - Rows are kept as the database returned them. An undo does not go through your entities or their listeners.
+- Plain SQL and DQL are followed too, when they write to one table: `UPDATE`, `DELETE`, `INSERT … VALUES`. Rewind reads the rows first, with the query's own `WHERE`, and checks afterwards that the query touched those rows and no more.
 - Rows the database removes by itself (`ON DELETE CASCADE`), relations it empties (`SET NULL`) and many-to-many links are recorded too, when the mapping declares them.
 - An undo runs in one transaction. Everything a call changed is put back, or nothing.
 
@@ -111,7 +112,8 @@ A column the agent did not touch can have changed: that change is kept.
 
 ## What it does not do
 
-- **Only Doctrine entities are recorded.** A direct SQL query or a DQL `UPDATE` / `DELETE` in a tool is not. Rewind sees that it happened, and the action says which table was written to and left as it is.
+- **It does not follow every query.** Joins, `WITH`, upserts, `INSERT … SELECT`, a query that changes a primary key, a table your entities do not know: it runs, it is not recorded, and the action says which table was written to and left as it is. So does a query that changes more than 1000 rows (`sql_rows`).
+- **It only sees what goes through Doctrine's connection.** A `PDO` object of your own, or what a trigger writes, is out of its sight.
 - **One entity manager**, `default` unless you say otherwise. Writes on other connections are mentioned in the same way.
 - **An undo cannot be undone.**
 - What the change triggered elsewhere (a message in a queue, a file, a cache) is yours to take back, with `#[UndoWith]`.
@@ -139,6 +141,7 @@ rewind:
     role: ROLE_ADMIN                              # who may see the page and undo
     agent_tools: false
     keep_days: 30
+    sql_rows: 1000                                # a plain SQL query that changes more is mentioned, not recorded (0: none is)
     ignore_tables: [messenger_messages, sessions] # neither recorded nor mentioned
     timestamp_columns: [updated_at, modified_at]  # every save touches them: never a reason to refuse
     hide_columns: [password, secret, token, api_key, apikey]

@@ -46,19 +46,20 @@ final class RewindBundle extends AbstractBundle
                 ->scalarNode('role')->defaultValue('ROLE_ADMIN')->info('Who may see the page and undo')->end()
                 ->booleanNode('agent_tools')->defaultFalse()->info('Gives the agents two tools: list what was done for the signed-in user, and undo it when they ask')->end()
                 ->integerNode('keep_days')->defaultValue(30)->min(1)->info('What rewind:purge keeps')->end()
+                ->integerNode('sql_rows')->defaultValue(1000)->min(0)->info('A plain SQL query that changes more rows than this is mentioned, not recorded (0: none is)')->end()
                 ->arrayNode('ignore_tables')->scalarPrototype()->end()->defaultValue(['messenger_messages', 'sessions'])->info('Neither recorded nor mentioned')->end()
                 ->arrayNode('timestamp_columns')->scalarPrototype()->end()->defaultValue(['updated_at', 'modified_at'])->info('Columns every save touches: they never make an undo refused (updatedAt and updated_at are the same)')->end()
                 ->arrayNode('hide_columns')->scalarPrototype()->end()->defaultValue(['password', 'secret', 'token', 'api_key', 'apikey'])->info('Columns and arguments whose name contains one of these are never displayed (they are kept, to be put back)')->end()
             ->end();
     }
 
-    /** @param array{entity_manager: string, connection: string, role: string, agent_tools: bool, keep_days: int, ignore_tables: list<string>, timestamp_columns: list<string>, hide_columns: list<string>} $config */
+    /** @param array{entity_manager: string, connection: string, role: string, agent_tools: bool, keep_days: int, sql_rows: int, ignore_tables: list<string>, timestamp_columns: list<string>, hide_columns: list<string>} $config */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $s = $container->services();
         $s->set(CurrentUser::class)->args([service('security.token_storage')->nullOnInvalid()]);
         $s->set(ActionStore::class)->args([service_closure('doctrine.dbal.'.$config['connection'].'_connection')]);
-        $s->set(Recorder::class)->args([service(ActionStore::class), service(CurrentUser::class), $config['connection'], $config['ignore_tables']])->tag('kernel.reset', ['method' => 'reset']);
+        $s->set(Recorder::class)->args([service(ActionStore::class), service(CurrentUser::class), $config['connection'], $config['ignore_tables'], service_closure('doctrine.orm.'.$config['entity_manager'].'_entity_manager'), $config['sql_rows']])->tag('kernel.reset', ['method' => 'reset']);
         $s->set(Rewind::class)->args([
             service(ActionStore::class), service(Recorder::class), service_closure('doctrine.orm.'.$config['entity_manager'].'_entity_manager'), service(CurrentUser::class), service_locator([]), $config['timestamp_columns'],
         ])->public();

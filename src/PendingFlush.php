@@ -13,7 +13,7 @@ final class PendingFlush
     public array $tables = [];
     /** @var array<string, array{table: string, key: array<string, mixed>, row: array<string, mixed>, deleting: ?int}> */
     public array $watched = [];
-    /** @var list<array{table: string, where: array<string, mixed>, rows: array<string, array<string, mixed>>}> */
+    /** @var list<array{table: string, where: array<string, mixed>, rows: array<string, array<string, mixed>>, exact?: bool}> */
     public array $links = [];
     /** @var list<array{string, object, iterable<object>}> */
     public array $newOwners = [];
@@ -25,6 +25,10 @@ final class PendingFlush
     public ?int $deleting = null;
     /** @var (\Closure(): void)|null reads the rows as they are before the flush; null once done */
     public ?\Closure $read = null;
+    /** how many rows a plain SQL query means */
+    public int $targets = 0;
+    /** @var list<array{string, array<string, mixed>}> the rows a plain SQL query added: table, row */
+    public array $added = [];
     /** @var array<string, true> */
     public array $visited = [];
 

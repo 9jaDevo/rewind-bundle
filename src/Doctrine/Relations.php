@@ -138,6 +138,18 @@ final class Relations
         return array_values(array_unique($tables));
     }
 
+    /** Whether the mapping has this table: an entity's, or the join table of a many-to-many relation. */
+    public function knows(string $table): bool
+    {
+        return isset($this->tables[Row::table($table)]);
+    }
+
+    /** The table as Doctrine writes it, however a query wrote it. */
+    public function sql(string $table): string
+    {
+        return $this->tables[Row::table($table)]['sql'];
+    }
+
     /** @return list<string> */
     public function key(string $table): array
     {

@@ -70,11 +70,11 @@ final class RecordTest extends TestCase
         self::assertSame($before, $this->snapshot());
     }
 
-    public function testADirectQueryIsSaidNotToBeRecorded(): void
+    public function testAQueryItDoesNotFollowIsSaidNotToBeRecorded(): void
     {
         $this->save($c = new Customer('Ada'));
         $this->rewind->record('sql', function () use ($c): void {
-            $this->db->executeStatement('UPDATE Purchase SET amount = 1 WHERE id = ?', [0]);
+            $this->db->executeStatement('UPDATE /* x */ Purchase SET amount = 1 WHERE id = ?', [0]);
             self::getContainer()->get('doctrine.dbal.other_connection')->executeStatement('CREATE TABLE log (a int)');
             self::getContainer()->get('doctrine.dbal.other_connection')->executeStatement('INSERT INTO log VALUES (1)');
             $c->name = 'Bob';
@@ -84,7 +84,7 @@ final class RecordTest extends TestCase
         self::assertSame(['purchase', 'log (other)'], $a->untracked);
         self::assertStringContainsString('It also wrote to purchase, log (other)', $this->rewind->undo($a->id)->notes[0]);
 
-        $this->rewind->record('sql only', fn () => $this->db->executeStatement('DELETE FROM Purchase'));
+        $this->rewind->record('sql only', fn () => $this->db->executeStatement('DELETE FROM Purchase /* all */'));
         self::assertFalse($this->store->latest(1)[0]->isUndoable());
     }
 
