@@ -44,10 +44,13 @@ rewind:
 ```bash
 php bin/console rewind:list                        # what the agents did
 php bin/console rewind:list 3f9c0a12b7de           # one call, row by row
+php bin/console rewind:list --format=json          # JSON list; also works with one action id
 php bin/console rewind:undo 3f9c0a12b7de --dry-run # would it work?
 php bin/console rewind:undo 3f9c0a12b7de
 php bin/console rewind:undo --run=8b1d44e07c55     # everything one request did, last call first
 ```
+
+With `--format=json`, the list is a JSON array (empty if nothing is recorded). For one action it is an object with `id`, `tool`, `arguments`, `changes` and `notes`. Hidden arguments and row values stay hidden.
 
 **From your code:**
 
