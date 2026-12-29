@@ -28,7 +28,13 @@ abstract class TestCase extends WebTestCase
 
     protected function setUp(): void
     {
-        $this->client = self::createClient();
+        $this->startClient();
+    }
+
+    /** @param array<string, mixed> $options */
+    protected function startClient(array $options = []): void
+    {
+        $this->client = self::createClient($options);
         $this->client->disableReboot();
         $c = self::getContainer();
         $this->em = $c->get(EntityManagerInterface::class);

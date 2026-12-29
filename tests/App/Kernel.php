@@ -32,7 +32,7 @@ final class Kernel extends BaseKernel
 
     protected function configureContainer(ContainerConfigurator $c): void
     {
-        $c->extension('framework', ['secret' => 'test', 'test' => true, 'http_method_override' => false, 'router' => ['utf8' => true], 'session' => ['storage_factory_id' => 'session.storage.factory.mock_file'], 'csrf_protection' => true, 'serializer' => true, 'property_info' => true]);
+        $c->extension('framework', ['secret' => 'test', 'test' => true, 'http_method_override' => false, 'router' => ['utf8' => true], 'session' => ['storage_factory_id' => 'session.storage.factory.mock_file'], 'csrf_protection' => true, 'serializer' => true, 'property_info' => true, 'translator' => ['enabled' => 'test_no_translator' !== $this->getEnvironment()], 'set_locale_from_accept_language' => true, 'enabled_locales' => ['en', 'fr', 'de']]);
         $c->extension('security', [
             'providers' => ['users' => ['memory' => ['users' => ['boss' => ['password' => 'x', 'roles' => ['ROLE_ADMIN']], 'joe' => ['password' => 'x', 'roles' => ['ROLE_USER']]]]]],
             'firewalls' => ['main' => ['lazy' => true, 'provider' => 'users']],
@@ -65,7 +65,7 @@ final class Kernel extends BaseKernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/rewind-bundle/cache/'.md5(self::url());
+        return sys_get_temp_dir().'/rewind-bundle/cache/'.$this->getEnvironment().'/'.md5(self::url());
     }
 
     public function getLogDir(): string

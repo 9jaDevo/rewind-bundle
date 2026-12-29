@@ -39,6 +39,8 @@ rewind:
     prefix: /admin/ai        # the page is /admin/ai/undo
 ```
 
+The page uses the application’s locale through the `rewind` translation domain when Symfony Translation is enabled. English and French are included. Without the translator (or a matching catalogue), it stays in English. To add or override a language, place a `rewind.<locale>.yaml` catalogue in your application’s translations directory. Symfony Translation remains optional; Symfony Yaml is installed to read the catalogues in applications where translation is enabled. Recorded notes and refusal reasons are not translated.
+
 **From the console:**
 
 ```bash

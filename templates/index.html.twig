@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ locale|replace({'_': '-'}) }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Undo what the agents did</title>
+<title>{{ 'Undo what the agents did'|trans({}, 'rewind', locale) }}</title>
 <style>
 :root{--ink:#17202a;--muted:#5d6876;--line:#dfe4ea;--bg:#f4f6f8;--card:#fff;--act:#0b5cad;--old:#a3341f;--new:#1b6e45;--oldbg:#fbeeeb;--newbg:#e9f5ee}
 @media(prefers-color-scheme:dark){:root{--ink:#e8edf2;--muted:#9aa6b4;--line:#2d3742;--bg:#12171d;--card:#1a2129;--act:#5fa8ee;--old:#f0998a;--new:#7ccfa3;--oldbg:#33211e;--newbg:#1b2f26}}
@@ -24,34 +24,34 @@ details{border-top:1px solid var(--line)}summary{padding:10px 18px;cursor:pointe
 </head>
 <body>
 <main>
-<h1>Undo what the agents did</h1>
-<p class="lead">{% if run %}One run, newest call first. <a href="{{ path('rewind_index') }}">See everything</a>{% else %}Each tool call that changed something, newest first. If someone has worked on the same data since, the undo is refused and nothing moves.{% endif %}</p>
+<h1>{{ 'Undo what the agents did'|trans({}, 'rewind', locale) }}</h1>
+<p class="lead">{% if run %}{{ 'One run, newest call first.'|trans({}, 'rewind', locale) }} <a href="{{ path('rewind_index') }}">{{ 'See everything'|trans({}, 'rewind', locale) }}</a>{% else %}{{ 'Each tool call that changed something, newest first. If someone has worked on the same data since, the undo is refused and nothing moves.'|trans({}, 'rewind', locale) }}{% endif %}</p>
 {% for m in app.flashes('rewind_done') %}<p class="msg done" role="status">{{ m }}</p>{% endfor %}
 {% for m in app.flashes('rewind_refused') %}<p class="msg refused" role="alert">{{ m }}</p>{% endfor %}
-{% if run and actions %}<form method="post" action="{{ path('rewind_undo_run') }}" style="margin:0 0 20px"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><input type="hidden" name="run" value="{{ run }}"><button>Undo the whole run</button></form>{% endif %}
+{% if run and actions %}<form method="post" action="{{ path('rewind_undo_run') }}" style="margin:0 0 20px"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><input type="hidden" name="run" value="{{ run }}"><button>{{ 'Undo the whole run'|trans({}, 'rewind', locale) }}</button></form>{% endif %}
 {% for a in actions %}
 {% set action = a.action %}
 <article id="a-{{ action.id }}"{% if action.undone %} class="undone"{% endif %}>
 <div class="top">
 <div>
 <h2>{{ action.tool }}</h2>
-<p>{{ action.at|date('Y-m-d H:i') }}{% if action.actor %}, for {{ action.actor }}{% endif %}{% if action.outcome == 'error' %}, failed half way{% endif %}{% if not run %}. <a href="{{ path('rewind_index', {run: action.run}) }}">Its run</a>{% endif %}</p>
+<p>{{ action.at|date('Y-m-d H:i') }}{% if action.actor %}, {{ 'for %actor%'|trans({'%actor%': action.actor}, 'rewind', locale) }}{% endif %}{% if action.outcome == 'error' %}, {{ 'failed half way'|trans({}, 'rewind', locale) }}{% endif %}{% if not run %}. <a href="{{ path('rewind_index', {run: action.run}) }}">{{ 'Its run'|trans({}, 'rewind', locale) }}</a>{% endif %}</p>
 {% if a.arguments %}<p><code>{{ a.arguments|json_encode(constant('JSON_UNESCAPED_UNICODE') b-or constant('JSON_UNESCAPED_SLASHES')) }}</code></p>{% endif %}
 </div>
-{% if action.undone %}<span class="state">Undone {{ action.undoneAt|date('Y-m-d H:i') }}{% if action.undoneBy %} by {{ action.undoneBy }}{% endif %}</span>
-{% elseif action.undoable %}<form method="post" action="{{ path('rewind_undo', {id: action.id}) }}"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><button aria-label="Undo {{ action.tool }}, {{ action.at|date('Y-m-d H:i') }}">Undo</button></form>
-{% else %}<span class="state">Cannot be undone</span>{% endif %}
+{% if action.undone %}<span class="state">{{ 'Undone %date%'|trans({'%date%': action.undoneAt|date('Y-m-d H:i')}, 'rewind', locale) }}{% if action.undoneBy %} {{ 'by %actor%'|trans({'%actor%': action.undoneBy}, 'rewind', locale) }}{% endif %}</span>
+{% elseif action.undoable %}<form method="post" action="{{ path('rewind_undo', {id: action.id}) }}"><input type="hidden" name="_token" value="{{ csrf_token('rewind') }}"><button aria-label="{{ 'Undo %tool%, %date%'|trans({'%tool%': action.tool, '%date%': action.at|date('Y-m-d H:i')}, 'rewind', locale) }}">{{ 'Undo'|trans({}, 'rewind', locale) }}</button></form>
+{% else %}<span class="state">{{ 'Cannot be undone'|trans({}, 'rewind', locale) }}</span>{% endif %}
 </div>
 {% for note in action.notes %}<p class="note">{{ note }}</p>{% endfor %}
-{% if a.changes %}<details><summary>{{ action.rows }} row{{ action.rows > 1 ? 's' }} changed</summary>
-{% for c in a.changes %}<div class="row"><h3>{{ {insert: 'Added', update: 'Changed', delete: 'Deleted', link: 'Linked', unlink: 'Unlinked'}[c.change.operation] }}: <code>{{ c.change.describe }}</code></h3>
-<div class="scroll"><table><tr><th scope="col">Column</th>{% if c.change.before is not null %}<th scope="col">Before</th>{% endif %}{% if c.change.after is not null %}<th scope="col">After</th>{% endif %}</tr>
+{% if a.changes %}<details><summary>{{ '{1} %count% row changed|{0} %count% rows changed|]1,Inf[ %count% rows changed'|trans({'%count%': action.rows}, 'rewind', locale) }}</summary>
+{% for c in a.changes %}<div class="row"><h3>{{ {insert: 'Added', update: 'Changed', delete: 'Deleted', link: 'Linked', unlink: 'Unlinked'}[c.change.operation]|trans({}, 'rewind', locale) }}: <code>{{ c.change.describe }}</code></h3>
+<div class="scroll"><table><tr><th scope="col">{{ 'Column'|trans({}, 'rewind', locale) }}</th>{% if c.change.before is not null %}<th scope="col">{{ 'Before'|trans({}, 'rewind', locale) }}</th>{% endif %}{% if c.change.after is not null %}<th scope="col">{{ 'After'|trans({}, 'rewind', locale) }}</th>{% endif %}</tr>
 {% for r in c.rows %}<tr><td><code>{{ r[0] }}</code></td>{% if c.change.before is not null %}<td class="b">{{ r[1] }}</td>{% endif %}{% if c.change.after is not null %}<td class="a">{{ r[2] }}</td>{% endif %}</tr>{% endfor %}</table></div></div>{% endfor %}
-{% if a.more %}<p class="note">And {{ a.more }} more: php bin/console rewind:list {{ action.id }}</p>{% endif %}
+{% if a.more %}<p class="note">{{ 'And %count% more: %command%'|trans({'%count%': a.more, '%command%': 'php bin/console rewind:list '~action.id}, 'rewind', locale) }}</p>{% endif %}
 </details>{% endif %}
 </article>
 {% else %}
-<p class="empty">Nothing yet. The next tool call that changes the database will show here.</p>
+<p class="empty">{{ 'Nothing yet. The next tool call that changes the database will show here.'|trans({}, 'rewind', locale) }}</p>
 {% endfor %}
 </main>
 </body>

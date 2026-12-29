@@ -17,6 +17,8 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Symfony\Component\Translation\TranslatorBagInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 use Twig\Environment;
 
 /** The undo page: what the agents did, row by row, with a button. */
@@ -32,6 +34,7 @@ final class RewindController
         private readonly ?UrlGeneratorInterface $urls,
         private readonly string $role,
         private readonly array $hidden = [],
+        private readonly ?TranslatorInterface $translator = null,
     ) {
     }
 
@@ -49,7 +52,22 @@ final class RewindController
             ];
         }
 
-        return $this->private(new Response((string) $this->twig?->render('@Rewind/index.html.twig', ['actions' => $actions, 'run' => $request->query->getString('run') ?: null])));
+        return $this->private(new Response((string) $this->twig?->render('@Rewind/index.html.twig', ['actions' => $actions, 'run' => $request->query->getString('run') ?: null, 'locale' => $this->pageLocale($request)])));
+    }
+
+    // Use the language of the catalogue that actually supplies the page, not an unsupported request locale.
+    private function pageLocale(Request $request): string
+    {
+        if ($this->translator instanceof TranslatorBagInterface) {
+            $catalogue = $this->translator->getCatalogue($request->getLocale());
+            do {
+                if ($catalogue->defines('Undo what the agents did', 'rewind')) {
+                    return $catalogue->getLocale();
+                }
+            } while (null !== $catalogue = $catalogue->getFallbackCatalogue());
+        }
+
+        return 'en';
     }
 
     public function undo(Request $request, string $id): Response
@@ -72,7 +90,13 @@ final class RewindController
     {
         try {
             $report = $undo();
-            [$type, $message] = ['done', trim(\sprintf('Undone: %d row(s) put back. %s', $report->rows, implode(' ', $report->notes)))];
+            $message = $this->translator?->trans(
+                '{1} Undone: %count% row put back.|{0} Undone: %count% rows put back.|]1,Inf[ Undone: %count% rows put back.',
+                ['%count%' => $report->rows],
+                'rewind',
+                $this->pageLocale($request),
+            ) ?? \sprintf('Undone: %d %s put back.', $report->rows, 1 === $report->rows ? 'row' : 'rows');
+            [$type, $message] = ['done', trim($message.' '.implode(' ', $report->notes))];
         } catch (UndoRefused $e) {
             [$type, $message] = ['refused', $e->getMessage()];
         }

@@ -4,6 +4,8 @@ Versions are git tags (`v0.1.0`), published on Packagist.
 
 ## Unreleased
 
+- The undo page uses the `rewind` translation domain, with English and French and an English fallback without the translator.
+
 - `rewind:list --format=json` prints what the agents did, or one action row by row, as JSON, with hidden values still hidden.
 
 ## 0.2.0-beta1 — 2026-12-29
