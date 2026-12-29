@@ -2,6 +2,10 @@
 
 Versions are git tags (`v0.1.0`), published on Packagist.
 
+## Unreleased
+
+- `rewind:list --format=json` prints what the agents did, or one action row by row, as JSON, with hidden values still hidden.
+
 ## 0.2.0-beta1 — 2026-12-29
 
 - Plain SQL and DQL are recorded and undone too, on any table of the connection, with or without an entity: `UPDATE`, `DELETE`, `INSERT`, joins, upserts, `INSERT … SELECT`, `WITH`.

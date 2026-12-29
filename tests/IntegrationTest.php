@@ -91,6 +91,8 @@ final class IntegrationTest extends TestCase
         $this->call('rename_customer', ['id' => $c->id, 'name' => 'Bob']);
         $id = $this->lastId();
         self::assertStringContainsString($id, $run('rewind:list')->getDisplay());
+        self::assertSame($run('rewind:list')->getDisplay(), $run('rewind:list', ['--format' => 'table'])->getDisplay());
+        self::assertSame(2, $run('rewind:list', ['--format' => 'xml'])->getStatusCode());
         self::assertStringContainsString('Ada', $run('rewind:list', ['id' => $id])->getDisplay());
         self::assertSame(2, $run('rewind:undo')->getStatusCode());
         self::assertStringContainsString('Nothing was changed', $run('rewind:undo', ['id' => $id, '--dry-run' => true])->getDisplay());
@@ -100,6 +102,52 @@ final class IntegrationTest extends TestCase
         self::assertSame(1, $run('rewind:undo', ['id' => $id])->getStatusCode());
         self::assertSame(2, $run('rewind:purge', ['--days' => 'x'])->getStatusCode());
         self::assertStringContainsString('0 action(s)', $run('rewind:purge')->getDisplay());
+    }
+
+    public function testListCommandJsonKeepsHiddenValuesOut(): void
+    {
+        $app = new Application(self::$kernel);
+        $run = static function (array $input = []) use ($app): CommandTester {
+            $t = new CommandTester($app->find('rewind:list'));
+            $t->execute(['--format' => 'json'] + $input);
+
+            return $t;
+        };
+        $empty = $run();
+        self::assertSame(0, $empty->getStatusCode());
+        self::assertSame([], json_decode($empty->getDisplay(), true, 512, \JSON_THROW_ON_ERROR));
+
+        $this->signIn('joe');
+        $this->save($c = new Customer('Ada'));
+        $c->password = 'new-password-hash';
+        $c->name = '<info>Bob</info>';
+        $this->rewind->record('update_customer', fn () => $this->em->flush(), ['password' => 'clear-password', 'nested' => ['token' => 'clear-token'], 'name' => $c->name]);
+        $id = $this->lastId();
+        $action = $this->store->get($id);
+        $list = $run(['--actor' => 'joe', '--run' => $action->run, '--limit' => '1']);
+        self::assertSame(0, $list->getStatusCode());
+        self::assertSame([[
+            'id' => $id, 'at' => $action->at->format('Y-m-d H:i:s'), 'tool' => 'update_customer',
+            'actor' => 'joe', 'run' => $action->run, 'rows' => 1, 'undo' => 'can be undone',
+        ]], json_decode($list->getDisplay(), true, 512, \JSON_THROW_ON_ERROR));
+        self::assertSame([], json_decode($run(['--actor' => 'eve'])->getDisplay(), true, 512, \JSON_THROW_ON_ERROR));
+
+        $detail = $run(['id' => $id]);
+        self::assertSame(0, $detail->getStatusCode());
+        $json = $detail->getDisplay();
+        $data = json_decode($json, true, 512, \JSON_THROW_ON_ERROR);
+        self::assertSame($id, $data['id']);
+        self::assertSame('update_customer', $data['tool']);
+        self::assertSame(['password' => '(hidden)', 'nested' => ['token' => '(hidden)'], 'name' => '<info>Bob</info>'], $data['arguments']);
+        self::assertCount(1, $data['changes']);
+        self::assertSame('update', $data['changes'][0]['operation']);
+        self::assertContains(['column' => 'password', 'before' => '(hidden)', 'after' => '(hidden)'], $data['changes'][0]['rows']);
+        self::assertStringNotContainsString('new-password-hash', $json);
+        self::assertStringNotContainsString('clear-password', $json);
+        self::assertStringNotContainsString('clear-token', $json);
+        self::assertStringContainsString('<info>Bob</info>', $json);
+        self::assertSame([], $data['notes']);
+        self::assertSame(1, $run(['id' => 'invalid-id'])->getStatusCode());
     }
 
     public function testAWrongUndoWithFailsTheBuild(): void
