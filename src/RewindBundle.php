@@ -88,7 +88,7 @@ final class RewindBundle extends AbstractBundle
         $s->set(PurgeCommand::class)->args([service(ActionStore::class), $config['keep_days']])->tag('console.command');
         $s->set(RewindController::class)->args([
             service(ActionStore::class), service(Rewind::class), service('twig')->nullOnInvalid(), service('security.authorization_checker')->nullOnInvalid(),
-            service('security.csrf.token_manager')->nullOnInvalid(), service('router')->nullOnInvalid(), $config['role'], $config['hide_columns'],
+            service('security.csrf.token_manager')->nullOnInvalid(), service('router')->nullOnInvalid(), $config['role'], $config['hide_columns'], service('translator')->nullOnInvalid(),
         ])->public()->tag('controller.service_arguments');
     }
 
