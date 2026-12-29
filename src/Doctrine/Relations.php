@@ -23,6 +23,8 @@ final class Relations
     /** @var array<string, array<string, ParameterType>> how the mapping binds the columns that hold bytes: a binary UUID is not a file */
     private array $binding = [];
 
+    private bool $learned = false;
+
     public function __construct(private readonly EntityManagerInterface $em)
     {
         $metadata = $em->getMetadataFactory()->getAllMetadata();
@@ -136,6 +138,45 @@ final class Relations
         }
 
         return array_values(array_unique($tables));
+    }
+
+    /** The tables of the database that no entity describes: their key, their foreign keys. Read once, when a query writes to one of them. */
+    public function learn(): void
+    {
+        if ($this->learned) {
+            return;
+        }
+        $this->learned = true;
+        $c = $this->em->getConnection();
+        $platform = $c->getDatabasePlatform();
+        $schema = $c->createSchemaManager();
+        if (!method_exists($schema, 'introspectTables')) {
+            return; // an older DBAL: such a table is mentioned, not recorded
+        }
+        foreach ($schema->introspectTables() as $table) {
+            $sql = $table->getObjectName()->getUnqualifiedName()->toSQL($platform);
+            if (null !== $table->getObjectName()->getQualifier() && 'public' !== $table->getObjectName()->getQualifier()->getValue()) {
+                $sql = $table->getObjectName()->toSQL($platform);
+            }
+            if ($this->knows($sql)) {
+                continue;
+            }
+            $names = static fn (iterable $columns): array => array_map(static fn ($n): string => $n->toSQL($platform), [...$columns]);
+            $this->tables[Row::table($sql)] = ['sql' => $sql, 'key' => $names($table->getPrimaryKeyConstraint()?->getColumnNames() ?? []), 'version' => null];
+            foreach ($table->getForeignKeys() as $key) {
+                $this->keys[] = [
+                    'table' => $sql, 'columns' => array_combine($names($key->getReferencingColumnNames()), $names($key->getReferencedColumnNames())),
+                    'target' => Row::table($key->getReferencedTableName()->getUnqualifiedName()->toSQL($platform)),
+                    'onDelete' => str_replace('_', ' ', $key->getOnDeleteAction()->value), 'join' => false,
+                ];
+            }
+        }
+    }
+
+    /** @return list<string> every table known, normalised */
+    public function names(): array
+    {
+        return array_map('strval', array_keys($this->tables));
     }
 
     /** Whether the mapping has this table: an entity's, or the join table of a many-to-many relation. */

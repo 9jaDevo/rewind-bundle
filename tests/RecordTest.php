@@ -74,17 +74,17 @@ final class RecordTest extends TestCase
     {
         $this->save($c = new Customer('Ada'));
         $this->rewind->record('sql', function () use ($c): void {
-            $this->db->executeStatement('UPDATE /* x */ Purchase SET amount = 1 WHERE id = ?', [0]);
+            $this->db->getNativeConnection();
             self::getContainer()->get('doctrine.dbal.other_connection')->executeStatement('CREATE TABLE log (a int)');
             self::getContainer()->get('doctrine.dbal.other_connection')->executeStatement('INSERT INTO log VALUES (1)');
             $c->name = 'Bob';
             $this->em->flush();
         });
         $a = $this->store->latest(1)[0];
-        self::assertSame(['purchase', 'log (other)'], $a->untracked);
-        self::assertStringContainsString('It also wrote to purchase, log (other)', $this->rewind->undo($a->id)->notes[0]);
+        self::assertSame(['the database, through its driver directly', 'log (other)'], $a->untracked);
+        self::assertStringContainsString('It also wrote to the database, through its driver directly, log (other)', $this->rewind->undo($a->id)->notes[0]);
 
-        $this->rewind->record('sql only', fn () => $this->db->executeStatement('DELETE FROM Purchase /* all */'));
+        $this->rewind->record('sql only', fn () => self::getContainer()->get('doctrine.dbal.other_connection')->executeStatement('INSERT INTO log VALUES (2)'));
         self::assertFalse($this->store->latest(1)[0]->isUndoable());
     }
 

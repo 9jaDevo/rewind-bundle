@@ -43,7 +43,7 @@ final class Kernel extends BaseKernel
         ]);
         $c->extension('ai', ['agent' => ['shop' => ['platform' => 'test.platform', 'model' => 'test', 'tools' => true]]]);
         $c->extension('mcp', ['servers' => ['shop' => ['http' => ['path' => '/mcp', 'allowed_hosts' => ['localhost']], 'registry' => '*']]]);
-        $c->extension('rewind', ['agent_tools' => true]);
+        $c->extension('rewind', ['agent_tools' => true, 'sql_rows' => 1000]);
         $s = $c->services()->defaults()->autowire()->autoconfigure()->public();
         $s->set(\Symfony\Component\Clock\ClockInterface::class, \Symfony\Component\Clock\NativeClock::class)->autowire(false);
         $s->set(ShopTools::class);

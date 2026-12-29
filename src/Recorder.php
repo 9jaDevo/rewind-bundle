@@ -24,6 +24,8 @@ use Symfony\Contracts\Service\ResetInterface;
  */
 final class Recorder implements ResetInterface
 {
+    private const PROCEDURE = 'whatever a stored procedure writes to';
+
     /** @var \WeakMap<object, list<RunningCall>> the calls running, innermost last, per fiber (parallel tool calls do not mix) */
     private \WeakMap $running;
     private readonly object $main;
@@ -38,9 +40,9 @@ final class Recorder implements ResetInterface
      * @param string       $connectionName the one connection whose changes are recorded
      * @param list<string> $ignoredTables  neither recorded nor mentioned (sessions, message queue…)
      * @param (\Closure(): EntityManagerInterface)|null $em whose mapping says how the rows a plain SQL query changes are told apart
-     * @param int          $nativeRows     a plain SQL query that changes more rows than this is mentioned, not recorded. 0: none is
+     * @param int          $nativeRows     how many rows may be read to follow a plain SQL query; past that, it is mentioned, not recorded. 0: none is
      */
-    public function __construct(private readonly ActionStore $store, private readonly CurrentUser $user, private readonly string $connectionName = 'default', array $ignoredTables = [], private readonly ?\Closure $em = null, private readonly int $nativeRows = 1000)
+    public function __construct(private readonly ActionStore $store, private readonly CurrentUser $user, private readonly string $connectionName = 'default', array $ignoredTables = [], private readonly ?\Closure $em = null, private readonly int $nativeRows = 5000)
     {
         $this->running = new \WeakMap();
         $this->relations = new \WeakMap();
@@ -232,6 +234,7 @@ final class Recorder implements ResetInterface
             }
             $order = static fn (array $w): int => $plan->removed[$w['deleting']] ?? -1;
             uasort($plan->watched, static fn (array $a, array $b): int => $order($a) <=> $order($b));
+            array_push($changes, ...$plan->found);
             foreach ($plan->added as [$table, $row]) {
                 $changes[] = [] === $relations->key($table)
                     ? new Change($plan->number, Change::LINK, $table, $row, null, $row)
@@ -291,31 +294,46 @@ final class Recorder implements ResetInterface
         if (null === $call || $this->own || null === $table = $this->writtenTo($call, $connection, $sql)) {
             return $run();
         }
-        $write = $connection === $this->connectionName && !$plainTransaction && $this->nativeRows > 0 && null !== $this->em ? NativeWrite::parse($sql) : null;
-        if (null === $write) {
+        if ($connection !== $this->connectionName || $plainTransaction || 0 === $this->nativeRows || null === $this->em) {
             $result = $run();
             $call->untracked[$connection === $this->connectionName ? $table : $table.' ('.$connection.')'] = true;
 
             return $result;
         }
+        if (self::PROCEDURE === $table) {
+            $call->untracked[$table] = true;
+
+            return $run();
+        }
+        $write = NativeWrite::parse($sql);
         $em = ($this->em)();
         $relations = $this->relations($em);
         $c = $this->store->connection();
+        $platform = $c->getDatabasePlatform();
         $mine = !$c->isTransactionActive();
         $mine && $this->quietly($c->beginTransaction(...));
         try {
+            $relations->knows($table) || $this->attempt(static function () use ($relations): bool {
+                $relations->learn();
+
+                return true;
+            });
             $plan = new PendingFlush(++$call->flushes, $em);
-            $followed = NativeWrite::INSERT === $write->operation
-                ? $relations->knows($write->table)
-                : $this->attempt(fn (): bool => $this->readTargets($plan, $relations, $write, $bound));
+            // an INSERT can only be looked for afterwards: whether that will work must be known before
+            $adding = null !== $write && NativeWrite::INSERT === $write->operation && $this->canFindAdded($relations, $write, $bound);
+            $reading = null !== $write && NativeWrite::INSERT !== $write->operation && $this->attempt(fn (): bool => $this->readTargets($plan, $relations, $write, $bound));
+            $adding || $reading || $plan = new PendingFlush($call->flushes, $em);
+            $whole = !$adding && !$reading && $this->attempt(fn (): bool => $this->readTables($plan, $relations, $sql, $table));
             $result = $run();
             // asked at once: the next query, a savepoint included, makes MySQL forget it. PostgreSQL keeps it, and refuses the question when there is none
-            $id = NativeWrite::INSERT !== $write->operation || $c->getDatabasePlatform() instanceof PostgreSQLPlatform ? null : $lastId();
-            if ($followed) {
-                $followed = NativeWrite::INSERT === $write->operation
-                    ? $this->attempt(fn (): bool => $this->findAdded($plan, $relations, $write, $bound, $id))
-                    : $this->sameRows($plan, $relations, $write, $result instanceof Result ? $result->rowCount() : $result);
-            }
+            $id = $platform instanceof PostgreSQLPlatform || 1 !== preg_match('/^\s*(?:INSERT|REPLACE)\b/i', $sql) ? null : $lastId();
+            $count = $result instanceof Result ? $result->rowCount() : $result;
+            $followed = match (true) {
+                $adding => $this->attempt(fn (): bool => $this->findAdded($plan, $relations, $write, $bound, $id)),
+                $reading => $this->sameRows($plan, $relations, $write, $count),
+                $whole => $this->attempt(fn (): bool => $this->compareTables($plan, $relations, (int) $count)),
+                default => false,
+            };
             if ($followed) {
                 $this->settle($call, $plan);
             } else {
@@ -330,10 +348,124 @@ final class Recorder implements ResetInterface
         return $result;
     }
 
+    /** A tool took the PDO object behind Doctrine: what it does with it is out of sight. */
+    public function bypassed(string $connection): void
+    {
+        if (!$this->own && null !== $call = $this->current()) {
+            $call->untracked['the database, through its driver directly'.($connection === $this->connectionName ? '' : ' ('.$connection.')')] = true;
+        }
+    }
+
+    /** The whole of the tables a query may write to, when it does not say which rows: a join, an upsert, INSERT … SELECT. */
+    private function readTables(PendingFlush $plan, Relations $relations, string $sql, string $table): bool
+    {
+        $c = $this->store->connection();
+        $platform = $c->getDatabasePlatform();
+        $mysql = $platform instanceof AbstractMySQLPlatform;
+        if ($mysql && (1 === preg_match('/^\s*TRUNCATE\b/i', $sql) || str_contains(rtrim($sql, "; \t\n\r"), ';'))) {
+            return false; // it would end the transaction, or may
+        }
+        $tables = NativeWrite::mayWriteTo($sql, $table, $relations->names(), $mysql);
+        if ([] === $tables) {
+            return false;
+        }
+        $deletes = 1 !== preg_match('/^\s*INSERT\b/i', $sql);
+        for ($i = 0; isset($tables[$i]); ++$i) {
+            if (!$relations->knows($tables[$i])) {
+                return false;
+            }
+            foreach ($deletes ? $relations->pointingAt($tables[$i]) : [] as $foreign) {
+                if (($foreign['join'] || \in_array($foreign['onDelete'], ['CASCADE', 'SET NULL'], true)) && !\in_array(Row::table($foreign['table']), $tables, true)) {
+                    $tables[] = Row::table($foreign['table']);
+                }
+            }
+        }
+        $left = $this->nativeRows;
+        foreach ($tables as $name) {
+            $name = $relations->sql($name);
+            // nobody else writes to it meanwhile: what differs afterwards is this query's work. Busy: not waited for
+            $platform instanceof PostgreSQLPlatform && $c->executeStatement('LOCK TABLE '.$name.' IN SHARE ROW EXCLUSIVE MODE NOWAIT');
+            $rows = $c->fetchAllAssociative('SELECT * FROM '.$name.' LIMIT '.($left + 1).($mysql ? ' FOR UPDATE' : ''));
+            if (0 > $left -= \count($rows)) {
+                return false;
+            }
+            $plan->tablesBefore[$name] = $this->byKey($rows, $relations, $name);
+            if (\count($plan->tablesBefore[$name]) !== \count($rows)) {
+                return false; // no key, and two rows alike
+            }
+        }
+
+        return true;
+    }
+
+    private function compareTables(PendingFlush $plan, Relations $relations, int $count): bool
+    {
+        $c = $this->store->connection();
+        $added = $changed = $removed = [];
+        foreach (self::referredFirst(array_keys($plan->tablesBefore), static function (string $table) use ($relations, $plan): array {
+            $names = [];
+            foreach ($relations->pointingAt($table) as $foreign) {
+                $relations->knows($foreign['table']) && isset($plan->tablesBefore[$relations->sql($foreign['table'])]) && $names[] = $relations->sql($foreign['table']);
+            }
+
+            return $names;
+        }) as $table) {
+            $before = $plan->tablesBefore[$table];
+            $read = $c->fetchAllAssociative('SELECT * FROM '.$table);
+            $after = $this->byKey($read, $relations, $table);
+            if (\count($after) !== \count($read)) {
+                return false;
+            }
+            $columns = $relations->key($table);
+            $key = static fn (array $row): array => [] === $columns ? $row : self::key($row, $columns);
+            foreach (self::rowsReferredFirst(array_diff_key($after, $before), $relations, $table) as $row) {
+                $added[] = new Change($plan->number, [] === $columns ? Change::LINK : Change::INSERT, $table, $key($row), null, $row);
+            }
+            $gone = [];
+            foreach (array_reverse(self::rowsReferredFirst(array_diff_key($before, $after), $relations, $table)) as $row) {
+                $gone[] = new Change($plan->number, [] === $columns ? Change::UNLINK : Change::DELETE, $table, $key($row), $row, null);
+            }
+            $removed = [...$gone, ...$removed]; // those that point at others first: put back last
+            foreach (array_intersect_key($after, $before) as $id => $row) {
+                if ([] !== ($change = new Change($plan->number, Change::UPDATE, $table, $key($row), $before[$id], $row))->columns()) {
+                    $changed[] = $change;
+                }
+            }
+        }
+        if (\count($added) + \count($removed) + \count($changed) > $this->nativeRows) {
+            return false;
+        }
+        // the rows were locked, but MySQL may have let another connection add some
+        if ($c->getDatabasePlatform() instanceof AbstractMySQLPlatform && \count($added) > $count) {
+            return false;
+        }
+        $plan->found = [...$added, ...$changed, ...$removed];
+
+        return true;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function byKey(array $rows, Relations $relations, string $table): array
+    {
+        $by = [];
+        foreach (array_map(Row::read(...), $rows) as $row) {
+            $by[(string) Row::encode([] === $relations->key($table) ? $row : self::key($row, $relations->key($table)))] = $row;
+        }
+
+        return $by;
+    }
+
     /** The table this query writes to, null if it does not write or if there is nothing to say about it. */
     private function writtenTo(RunningCall $call, string $connection, string $sql): ?string
     {
-        if (1 !== preg_match('/^\s*(?:WITH\b.*?\b)?(?:INSERT\s+(?:IGNORE\s+|OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?([\w."`\[\]]+)/is', (string) preg_replace('~/\*.*?\*/|--[^\n]*~s', ' ', $sql), $m)) {
+        if (1 === preg_match('/^\s*(?:CALL|EXEC(?:UTE)?|DO)\b/i', $sql)) {
+            return self::PROCEDURE;
+        }
+        if (1 !== preg_match('/^\s*(?:WITH\b.*?\b)?(?:(?:INSERT|REPLACE|MERGE)(?:\s+(?:LOW_PRIORITY|HIGH_PRIORITY|DELAYED|IGNORE|OR\s+\w+))*(?:\s+INTO)?|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE|OR\s+\w+))*|DELETE(?:\s+[\w`".*, ]+?)?\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?([\w."`\[\]]+)/is', (string) preg_replace('~/\*.*?\*/|--[^\n]*~s', ' ', $sql), $m)) {
             return null;
         }
         $table = Row::table($m[1]);
@@ -374,14 +506,14 @@ final class Recorder implements ResetInterface
         $c = $this->store->connection();
         $read = $c->fetchAllAssociative(
             'SELECT '.('' === $write->alias ? '*' : $write->alias.'.*').' FROM '.$write->table.' '.$write->alias.('' === $write->where ? '' : ' WHERE '.$write->where)
-            .' LIMIT '.($this->nativeRows + 1).($c->getDatabasePlatform() instanceof SQLitePlatform ? '' : ' FOR UPDATE'),
+            ."\n".'LIMIT '.($this->nativeRows + 1).($c->getDatabasePlatform() instanceof SQLitePlatform ? '' : ' FOR UPDATE'),
             ...$parameters,
         );
         if (\count($read) > $this->nativeRows) {
             return false;
         }
         $rows = new Rows($c, $relations);
-        foreach (array_map(Row::read(...), $read) as $row) {
+        foreach (array_reverse(self::rowsReferredFirst(array_map(Row::read(...), $read), $relations, $write->table)) as $row) {
             ++$plan->targets;
             if ([] === $relations->key($write->table)) {
                 $plan->links[] = ['table' => $table, 'where' => $row, 'rows' => self::keyed([$row]), 'exact' => true];
@@ -389,6 +521,7 @@ final class Recorder implements ResetInterface
                 $key = self::key($row, $relations->key($write->table));
                 $plan->watched[$table.Row::encode($key)] = ['table' => $table, 'key' => $key, 'row' => $row, 'deleting' => null];
             } else {
+                $plan->deleted[] = ['table' => $table, 'key' => self::key($row, $relations->key($write->table))];
                 $key = [];
                 foreach ($relations->key($write->table) as $column) {
                     $key[$column] = Row::pick($row, $column);
@@ -403,20 +536,102 @@ final class Recorder implements ResetInterface
     /** Did the query touch the rows that were read, no more? MySQL only counts the rows that really changed. */
     private function sameRows(PendingFlush $plan, Relations $relations, NativeWrite $write, int|string $count): bool
     {
-        if ((int) $count > $plan->targets || ((int) $count < $plan->targets && !(NativeWrite::UPDATE === $write->operation && $this->store->connection()->getDatabasePlatform() instanceof AbstractMySQLPlatform))) {
+        $update = NativeWrite::UPDATE === $write->operation;
+        if ((int) $count > $plan->targets || ($update && (int) $count < $plan->targets && !$this->store->connection()->getDatabasePlatform() instanceof AbstractMySQLPlatform)) {
             return false;
         }
 
-        return NativeWrite::UPDATE !== $write->operation || $this->quietly(function () use ($plan, $relations): bool {
+        // the rows changed are still there; the rows deleted are not, even those that went with another before their turn, which are not counted
+        return $this->quietly(function () use ($plan, $relations, $update): bool {
             $rows = new Rows($this->store->connection(), $relations);
-            foreach ($plan->watched as ['table' => $table, 'key' => $key]) {
-                if ([] === $rows->find($table, $key, exact: true)) {
+            foreach ($update ? $plan->watched : $plan->deleted as ['table' => $table, 'key' => $key]) {
+                if ($update === ([] === $rows->find($table, $key, exact: true))) {
                     return false;
                 }
             }
 
             return true;
         });
+    }
+
+    /**
+     * What others point at comes before them: the order in which it can be put back.
+     *
+     * @template T of array-key
+     *
+     * @param list<T>                $all
+     * @param \Closure(T): iterable<T> $pointingAt
+     *
+     * @return list<T>
+     */
+    private static function referredFirst(array $all, \Closure $pointingAt): array
+    {
+        $done = $order = [];
+        $visit = static function (string|int $one) use (&$visit, &$done, &$order, $pointingAt): void {
+            if (isset($done[$one])) {
+                return;
+            }
+            $done[$one] = true;
+            foreach ($pointingAt($one) as $other) {
+                $visit($other);
+            }
+            $order[] = $one;
+        };
+        array_map($visit, $all);
+
+        return array_reverse($order);
+    }
+
+    /**
+     * The same among the rows of one table: a category and the ones under it.
+     *
+     * @param array<array<string, mixed>> $rows
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function rowsReferredFirst(array $rows, Relations $relations, string $table): array
+    {
+        $rows = array_values($rows);
+        $under = [];
+        foreach ($relations->pointingAt($table) as $foreign) {
+            if (Row::table($foreign['table']) !== Row::table($table) || \count($rows) < 2) {
+                continue;
+            }
+            $by = [];
+            foreach ($rows as $i => $row) {
+                $by[Row::encode(array_map(static fn (string $c): mixed => Row::pick($row, $c), array_keys($foreign['columns'])))][] = $i;
+            }
+            foreach ($rows as $i => $row) {
+                $under[$i] = array_merge($under[$i] ?? [], ($by[Row::encode(array_map(static fn (string $c): mixed => Row::pick($row, $c), array_values($foreign['columns'])))] ?? []));
+            }
+        }
+
+        return [] === $under ? $rows : array_map(static fn (int $i): array => $rows[$i], self::referredFirst(array_keys($rows), static fn (int $i): array => $under[$i] ?? []));
+    }
+
+    /** @param array<int|string, array{mixed, mixed}> $bound */
+    private function canFindAdded(Relations $relations, NativeWrite $write, array $bound): bool
+    {
+        if (!$relations->knows($write->table) || \count($write->rows) > $this->nativeRows) {
+            return false;
+        }
+        $columns = [] === $relations->key($write->table) ? array_map(NativeWrite::plain(...), $write->names) : array_map(NativeWrite::plain(...), $relations->key($write->table));
+        foreach ($write->rows as $row) {
+            foreach ($columns as $column) {
+                $given = array_search($column, $write->columns, true);
+                $value = false === $given ? null : $row[$given];
+                $parameters = null === $value || !$value['simple'] ? null : NativeWrite::parameters($value['sql'], $value['first'], $bound);
+                if (null !== $parameters && [null] !== array_values($parameters[0])) {
+                    continue;
+                }
+                // the database will make it: only one can be asked for
+                if (1 !== \count($columns) || 1 !== \count($write->rows) || [] === $relations->key($write->table) || (null !== $value && null === $parameters && !\in_array(strtoupper($value['sql']), ['NULL', 'DEFAULT'], true))) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -63,6 +63,13 @@ final class WatchedConnection extends AbstractConnectionMiddleware
         return $this->watch($sql, [], fn (): int|string => parent::exec($sql));
     }
 
+    public function getNativeConnection()
+    {
+        $this->recorder->bypassed($this->name);
+
+        return parent::getNativeConnection();
+    }
+
     public function lastInsertId(): int|string
     {
         if ($this->lastId instanceof \Throwable) {

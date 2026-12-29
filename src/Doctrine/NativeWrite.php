@@ -53,6 +53,26 @@ final class NativeWrite
         };
     }
 
+    /**
+     * The tables a query may write to, among those of the database: the one it names after INSERT, UPDATE or DELETE when
+     * it is the only one it can, else every table whose name is in it.
+     *
+     * @param list<string> $known the tables of the database, normalised
+     *
+     * @return list<string>
+     */
+    public static function mayWriteTo(string $sql, string $table, array $known, bool $severalAtOnce): array
+    {
+        $t = self::tokens(rtrim($sql, "; \t\n\r"));
+        $first = strtoupper($t[0]['text'] ?? '');
+        if (\in_array($first, ['INSERT', 'REPLACE', 'MERGE', 'TRUNCATE'], true) || (\in_array($first, ['UPDATE', 'DELETE'], true) && !$severalAtOnce)) {
+            return [$table];
+        }
+        $all = strtolower($sql);
+
+        return array_values(array_filter($known, static fn (string $name): bool => 1 === preg_match('/(?<![\w$])'.preg_quote($name, '/').'(?![\w$])/', $all)));
+    }
+
     /** @param list<array{type: string, text: string, at: int, depth: int, params: int}> $t */
     private static function update(string $sql, array $t): ?self
     {
@@ -253,8 +273,8 @@ final class NativeWrite
         $length = \strlen($sql);
         while ($at < $length) {
             if (1 !== preg_match('/\G(?:
-                (?<space>\s+)
-                |(?<no>--|\/\*|\#|\$|\\\\|;|\?\?|\[|\{|[eubnx]\')
+                (?<space>\s+|--[^\n]*(?:\n|$)|\/\*(?!!).*?\*\/)
+                |(?<no>\/\*|\#|\$|\\\\|;|\?\?|\[|\{|[eubnx]\')
                 |(?<string>\'(?:[^\'\\\\]|\'\')*\')
                 |(?<quoted>"(?:[^"\\\\]|"")*"|`(?:[^`]|``)*`)
                 |(?<number>\d+(?:\.\d+)?(?![\w.]))

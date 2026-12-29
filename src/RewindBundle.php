@@ -46,7 +46,7 @@ final class RewindBundle extends AbstractBundle
                 ->scalarNode('role')->defaultValue('ROLE_ADMIN')->info('Who may see the page and undo')->end()
                 ->booleanNode('agent_tools')->defaultFalse()->info('Gives the agents two tools: list what was done for the signed-in user, and undo it when they ask')->end()
                 ->integerNode('keep_days')->defaultValue(30)->min(1)->info('What rewind:purge keeps')->end()
-                ->integerNode('sql_rows')->defaultValue(1000)->min(0)->info('A plain SQL query that changes more rows than this is mentioned, not recorded (0: none is)')->end()
+                ->integerNode('sql_rows')->defaultValue(5000)->min(0)->info('How many rows may be read to follow a plain SQL query. Past that it is mentioned, not recorded (0: none is)')->end()
                 ->arrayNode('ignore_tables')->scalarPrototype()->end()->defaultValue(['messenger_messages', 'sessions'])->info('Neither recorded nor mentioned')->end()
                 ->arrayNode('timestamp_columns')->scalarPrototype()->end()->defaultValue(['updated_at', 'modified_at'])->info('Columns every save touches: they never make an undo refused (updatedAt and updated_at are the same)')->end()
                 ->arrayNode('hide_columns')->scalarPrototype()->end()->defaultValue(['password', 'secret', 'token', 'api_key', 'apikey'])->info('Columns and arguments whose name contains one of these are never displayed (they are kept, to be put back)')->end()

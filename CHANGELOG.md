@@ -4,9 +4,11 @@ Versions are git tags (`v0.1.0`), published on Packagist.
 
 ## 0.2.0-beta1 — 2026-12-29
 
-- Plain SQL and DQL are recorded and undone too, when the query writes to one table (`UPDATE`, `DELETE`, `INSERT … VALUES`). A query that is not followed is mentioned, as before. `rewind.sql_rows` (1000) limits how many rows one query may change and still be recorded; `0` brings back the behaviour of 0.1.
+- Plain SQL and DQL are recorded and undone too, on any table of the connection, with or without an entity: `UPDATE`, `DELETE`, `INSERT`, joins, upserts, `INSERT … SELECT`, `WITH`.
+- `rewind.sql_rows` (5000): how many rows may be read to follow such a query. Past that it is mentioned, not recorded. `0` brings back the behaviour of 0.1.
+- A stored procedure, or the driver taken from Doctrine during a tool call, is mentioned.
 - Outside a transaction, such a query now runs in one, so that the change and its undo are saved together.
-- A write that starts with a comment is no longer missed.
+- A write that starts with a comment, or MySQL's `DELETE a FROM a JOIN b`, is no longer missed.
 
 ## 0.1.0 — 2026-12-27
 

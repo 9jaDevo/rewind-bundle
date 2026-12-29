@@ -39,6 +39,7 @@ final class NativeSqlTest extends TestCase
         yield 'update, a subquery and a string with traps' => ["UPDATE Purchase SET status = 'it''s, WHERE ? :x' WHERE customer_id IN (SELECT c.id FROM Customer c WHERE c.email IS NULL AND c.id = ?);", [1], 2];
         yield 'update, only one row really changes' => ["UPDATE Purchase SET amount = 20 WHERE amount IN (10, 20)", [], 1];
         yield 'delete, with what the database removes by itself' => ['DELETE FROM Customer WHERE id = ?', [1], 4];
+        yield 'comments' => ["/* tool:refund */ UPDATE Purchase SET amount = 1 -- all\n WHERE amount > 15 -- of them", [], 2];
         yield 'delete, everything' => ['DELETE FROM Line', [], 1];
         yield 'delete, a row others were detached from' => ["DELETE FROM Line WHERE purchase_id = 1 AND number = 1", [], 1];
         yield 'insert, the database makes the key' => ["INSERT INTO Purchase (customer_id, version, status, amount) VALUES (?, 1, 'paid', ?)", [2, 40], 1];
@@ -66,25 +67,84 @@ final class NativeSqlTest extends TestCase
         self::assertSame($this->withoutVersions($before), $this->withoutVersions($this->snapshot()));
     }
 
-    /** @return iterable<string, array{string}> */
-    public static function notFollowed(): iterable
+    /** @return iterable<string, array{string|array<string, string>, int}> the query, by database when it differs; the rows recorded */
+    public static function byComparingTables(): iterable
     {
-        yield 'random' => ['UPDATE Purchase SET amount = 1 WHERE amount > 0 AND 2 > RANDOM() * 0'];
-        yield 'the key changes' => ['UPDATE Purchase SET id = id + 100 WHERE amount > 10'];
-        yield 'insert from a select' => ["INSERT INTO Purchase (customer_id, version, status, amount) SELECT customer_id, 1, 'copy', amount FROM Purchase"];
-        yield 'several rows, keys made by the database' => ["INSERT INTO Purchase (customer_id, version, status, amount) VALUES (1, 1, 'a', 1), (1, 1, 'b', 2)"];
-        yield 'a comment' => ['UPDATE Purchase /* all */ SET amount = 1'];
+        yield 'random' => [['mysql' => 'UPDATE Purchase SET amount = 1 WHERE 2 > RAND()', '' => 'UPDATE Purchase SET amount = 1 WHERE 2 > RANDOM() * 0'], 3];
+        yield 'the key changes' => ['UPDATE Purchase SET id = id + 100 WHERE amount > 10', 4];
+        yield 'insert from a select' => ["INSERT INTO Purchase (customer_id, version, status, amount) SELECT customer_id, 1, 'copy', amount FROM Purchase", 3];
+        yield 'several rows, keys made by the database' => ["INSERT INTO Purchase (customer_id, version, status, amount) VALUES (1, 1, 'a', 1), (1, 1, 'b', 2)", 2];
+        yield 'upsert' => [['mysql' => "INSERT INTO Purchase (id, customer_id, version, status, amount) VALUES (1, 1, 1, 'x', 5), (9, 1, 1, 'y', 6) ON DUPLICATE KEY UPDATE amount = 99", '' => "INSERT INTO Purchase (id, customer_id, version, status, amount) VALUES (1, 1, 1, 'x', 5), (9, 1, 1, 'y', 6) ON CONFLICT (id) DO UPDATE SET amount = 99"], 2];
+        yield 'update with a join' => [['mysql' => "UPDATE Purchase p JOIN Customer c ON c.id = p.customer_id SET p.amount = 0, c.email = 'x' WHERE c.id = 1", '' => 'UPDATE Purchase SET amount = 0 FROM Customer c WHERE c.id = Purchase.customer_id AND c.id = 1'], ['mysql' => 3, '' => 2]];
+        yield 'delete with a join, and what goes with it' => [['mysql' => 'DELETE c FROM Customer c JOIN Purchase p ON p.customer_id = c.id WHERE p.amount = 10', 'postgresql' => 'DELETE FROM Customer c USING Purchase p WHERE p.customer_id = c.id AND p.amount = 10', '' => 'WITH q AS (SELECT customer_id FROM Purchase WHERE amount = 10) DELETE FROM Customer WHERE id IN (SELECT customer_id FROM q)'], 4];
+        yield 'replace' => [['postgresql' => 'WITH gone AS (DELETE FROM Line RETURNING purchase_id) UPDATE Purchase SET amount = 7 WHERE id IN (SELECT purchase_id FROM gone)', '' => "REPLACE INTO Line (purchase_id, number, label, tag_code) VALUES (1, 1, 'ink', NULL)"], ['postgresql' => 2, '' => 1]];
+        yield 'ordered and limited' => [['mysql' => 'DELETE FROM Purchase ORDER BY id DESC LIMIT 1', '' => 'DELETE FROM Purchase WHERE id = (SELECT MAX(id) FROM Purchase)'], 1];
     }
 
-    #[DataProvider('notFollowed')]
-    public function testWhatIsNotUnderstoodRunsAndIsSaid(string $sql): void
+    /**
+     * @param string|array<string, string> $sql
+     * @param int|array<string, int>       $rows
+     */
+    #[DataProvider('byComparingTables')]
+    public function testAQueryThatSaysTooLittleIsFollowedByComparingTheTables(string|array $sql, int|array $rows): void
     {
-        if ($this->db->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
-            $sql = str_replace('RANDOM', 'RAND', $sql);
+        $name = match (true) {
+            $this->db->getDatabasePlatform() instanceof AbstractMySQLPlatform => 'mysql',
+            $this->db->getDatabasePlatform() instanceof PostgreSQLPlatform => 'postgresql',
+            default => 'sqlite',
+        };
+        \is_array($sql) && $sql = $sql[$name] ?? $sql[''];
+        \is_array($rows) && $rows = $rows[$name] ?? $rows[''];
+        $before = $this->snapshot();
+        $this->rewind->record('sql', fn () => $this->db->executeStatement($sql));
+        self::assertNotSame($before, $this->snapshot());
+        self::assertSame([[], $rows], [$this->store->latest(1)[0]->untracked, $this->store->latest(1)[0]->rows]);
+        $this->rewind->undo($this->lastId());
+        self::assertSame($this->withoutVersions($before), $this->withoutVersions($this->snapshot()));
+    }
+
+    /** A table no entity describes: its key is read in the database. One without a key: its rows are told apart by all they hold. */
+    public function testATableWithoutAnEntity(): void
+    {
+        $this->db->executeStatement('CREATE TABLE stock (ref VARCHAR(10) NOT NULL PRIMARY KEY, left_over INT NOT NULL)');
+        $this->db->executeStatement('CREATE TABLE audit (what VARCHAR(10), n INT)');
+        try {
+            $this->db->executeStatement("INSERT INTO stock VALUES ('a', 1), ('b', 2)");
+            $this->db->executeStatement("INSERT INTO audit VALUES ('a', 1), ('b', 2)");
+            $before = $this->snapshot();
+            $this->rewind->record('sql', function (): void {
+                $this->db->executeStatement('UPDATE stock SET left_over = 0 WHERE ref = ?', ['a']);
+                $this->db->executeStatement("INSERT INTO stock VALUES ('c', 3)");
+                $this->db->insert('stock', ['ref' => 'd', 'left_over' => 4]);
+                $this->db->executeStatement("DELETE FROM audit WHERE what = 'a'");
+                $this->db->executeStatement("UPDATE audit SET n = 5 WHERE what = 'b'");
+            });
+            self::assertSame([[], 6], [$this->store->latest(1)[0]->untracked, $this->store->latest(1)[0]->rows]);
+            $this->rewind->undo($this->lastId());
+            self::assertSame($before, $this->snapshot());
+        } finally {
+            $this->db->executeStatement('DROP TABLE stock');
+            $this->db->executeStatement('DROP TABLE audit');
         }
-        self::assertGreaterThan(0, $this->rewind->record('sql', fn () => $this->db->executeStatement($sql)));
-        self::assertSame(['purchase'], $this->store->latest(1)[0]->untracked);
-        self::assertFalse($this->store->latest(1)[0]->isUndoable());
+    }
+
+    public function testATreeIsPutBackFromItsRoot(): void
+    {
+        $this->db->executeStatement('CREATE TABLE tree (id INT NOT NULL PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES tree (id) ON DELETE CASCADE)');
+        try {
+            foreach ([[5, null], [2, 5], [9, 2], [1, 9]] as $row) {
+                $this->db->executeStatement('INSERT INTO tree VALUES (?, ?)', $row);
+            }
+            $before = $this->snapshot();
+            foreach (['DELETE FROM tree WHERE id = 5' => 4, 'DELETE FROM tree' => 4, 'DELETE FROM tree WHERE id + 0 * 1 > 0' => 4] as $sql => $rows) {
+                $this->rewind->record('sql', fn () => $this->db->executeStatement($sql));
+                self::assertSame([[], $rows], [$this->store->latest(1)[0]->untracked, $this->store->latest(1)[0]->rows], $sql);
+                $this->rewind->undo($this->lastId());
+                self::assertSame($before, $this->snapshot(), $sql);
+            }
+        } finally {
+            $this->db->executeStatement('DROP TABLE tree');
+        }
     }
 
     public function testDqlAndTheQueryBuilder(): void

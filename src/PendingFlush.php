@@ -27,8 +27,14 @@ final class PendingFlush
     public ?\Closure $read = null;
     /** how many rows a plain SQL query means */
     public int $targets = 0;
+    /** @var list<array{table: string, key: array<string, mixed>}> those it must have deleted */
+    public array $deleted = [];
     /** @var list<array{string, array<string, mixed>}> the rows a plain SQL query added: table, row */
     public array $added = [];
+    /** @var array<string, array<string, array<string, mixed>>> whole tables, for a query that says too little: table => key => row */
+    public array $tablesBefore = [];
+    /** @var list<Change> what comparing them told */
+    public array $found = [];
     /** @var array<string, true> */
     public array $visited = [];
 
